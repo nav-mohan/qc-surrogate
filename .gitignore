@@ -1,1 +1,7 @@
 __pycache__
+
+
+# commit only metadata JSON files. Not massive *.npz pre-processed files 
+batch_200_preprocessed*/*
+!batch_200_preprocessed/split.json 
+!batch_200_preprocessed/strain_bank_train.json 
