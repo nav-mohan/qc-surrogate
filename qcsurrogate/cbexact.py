@@ -141,7 +141,7 @@ class CBExact:
 
 def element_strain(x, T, Dinv):
     """Green-Lagrange strains (m, 3, 3) of tetrahedra T (m, 4) at positions x: F = [x1-x0, x2-x0, x3-x0] Dm^-1"""
-    xe = x[T]
+    xe = x[T.long()]                                   # int32 indices fail on older PyTorch (1.13)
     F = (xe[:, 1:] - xe[:, :1]).transpose(1, 2) @ Dinv
     return 0.5 * (F.transpose(1, 2) @ F - torch.eye(3, dtype=x.dtype, device=x.device))
 
