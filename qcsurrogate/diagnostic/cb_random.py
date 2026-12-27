@@ -30,6 +30,7 @@ import numpy as np
 import torch
 
 from .. import cbexact as cx
+from ..cbexact import energy_stress  # noqa: F401
 from ..model.cb import FORMS, CBLocal
 
 COMP = ("E11", "E22", "E33", "E23", "E13", "E12")
@@ -68,18 +69,6 @@ def load_cb(path, dev):
     cb = CBLocal(sd["net.net.0.weight"].shape[0], form, depth=depth)
     cb.load_state_dict(sd)
     return cb.to(dev).eval()
-
-
-def energy_stress(Wfun, E, chunk=50000):
-    """W (m,) and symmetrized dW/dE (m, 3, 3), float64, in chunks"""
-    Ws, Ss = [], []
-    for i in range(0, len(E), chunk):
-        e = E[i:i + chunk].clone().requires_grad_(True)
-        W = Wfun(e).double()
-        g = torch.autograd.grad(W.sum(), e)[0]
-        Ws.append(W.detach())
-        Ss.append((0.5 * (g + g.transpose(1, 2))).detach())
-    return torch.cat(Ws), torch.cat(Ss)
 
 
 def draw(ax, xb, yb, n, s, vmin, vmax, cmap="viridis"):

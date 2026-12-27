@@ -63,7 +63,8 @@ class EAM:
     """single-element setfl (eam/alloy) file: F(rhobar), rho(r), phi(r) = (r phi)(r) / r"""
 
     def __init__(self, path, device="cpu"):
-        lines = open(path).read().splitlines()
+        with open(path) as fh:
+            lines = fh.read().splitlines()
         if int(lines[3].split()[0]) != 1:
             raise ValueError(f"{path}: only single-element setfl files")
         h = lines[4].split()
@@ -146,6 +147,18 @@ class CBExact:
         C = (2.0 * E.detach() + torch.eye(3, dtype=E.dtype, device=E.device)).double().cpu()
         lam = torch.cat([torch.linalg.eigvalsh(C[i:i + 10 ** 6])[:, 0] for i in range(0, len(C), 10 ** 6)])
         return (torch.sqrt(torch.clamp(lam, min=0)) * self.rmax > self.eam.rc).to(E.device)
+
+
+def energy_stress(Wfun, E, chunk=50000):
+    """W (m,) and symmetrized dW/dE (m, 3, 3), float64, in chunks"""
+    Ws, Ss = [], []
+    for i in range(0, len(E), chunk):
+        e = E[i:i + chunk].clone().requires_grad_(True)
+        W = Wfun(e).double()
+        g = torch.autograd.grad(W.sum(), e)[0]
+        Ws.append(W.detach())
+        Ss.append((0.5 * (g + g.transpose(1, 2))).detach())
+    return torch.cat(Ws), torch.cat(Ss)
 
 
 def element_strain(x, T, Dinv):
