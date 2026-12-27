@@ -107,17 +107,26 @@ class CBExact:
         self.R = torch.tensor(R[(d > 1e-9) & (d < self.rmax)], device=device)
         self.e_ref = float(self.E1(torch.eye(3, dtype=torch.float64, device=device)[None])[0])
 
+    def _sums(self, C):
+        """(rhobar, sum of phi) of the central atom for right Cauchy-Green tensors C: |F R|^2 = R^T C R"""
+        r = torch.sqrt(torch.clamp(torch.einsum("ki,bij,kj->bk", self.R, C, self.R), min=1e-12))
+        inside = r < self.eam.rc
+        rs = torch.where(inside, r, torch.full_like(r, 0.5 * self.eam.rc))           # safe value outside rc
+        return (torch.where(inside, self.eam.rho(rs), torch.zeros_like(r)).sum(1),
+                torch.where(inside, self.eam.phi(rs), torch.zeros_like(r)).sum(1))
+
     def E1(self, C, chunk=20000):
-        """energy of the central atom (eV) for right Cauchy-Green tensors C (m, 3, 3): |F R|^2 = R^T C R"""
+        """energy of the central atom (eV) for right Cauchy-Green tensors C (m, 3, 3)"""
         out = []
         for i in range(0, len(C), chunk):
-            r = torch.sqrt(torch.clamp(torch.einsum("ki,bij,kj->bk", self.R, C[i:i + chunk], self.R), min=1e-12))
-            inside = r < self.eam.rc
-            rs = torch.where(inside, r, torch.full_like(r, 0.5 * self.eam.rc))       # safe value outside rc
-            rho = torch.where(inside, self.eam.rho(rs), torch.zeros_like(r)).sum(1)
-            phi = torch.where(inside, self.eam.phi(rs), torch.zeros_like(r)).sum(1)
+            rho, phi = self._sums(C[i:i + chunk])
             out.append(self.eam.F(rho) + 0.5 * phi)
         return torch.cat(out)
+
+    def rhobar(self, E, chunk=20000):
+        """electron density at the atoms of the lattice strained by E (m, 3, 3); > eam.rhomax: F extrapolated"""
+        I = torch.eye(3, dtype=E.dtype, device=E.device)
+        return torch.cat([self._sums(2.0 * E[i:i + chunk] + I)[0] for i in range(0, len(E), chunk)])
 
     def W(self, E):
         return self.E1(2.0 * E + torch.eye(3, dtype=E.dtype, device=E.device)) - self.e_ref

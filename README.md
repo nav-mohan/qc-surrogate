@@ -21,3 +21,12 @@ python -m qcsurrogate.preprocess.split batch_100_1 batch_100_2 --out batch_200_p
 
 # perform pre-processing to generate strain-bank 
 python -m qcsurrogate.preprocess.strain_bank batch_200_preprocessed --jobs 16 --threshold 0.08
+
+# perform diagnostics - does our earlier best model perform better on strain-bank strains compared to randomly-generated strains? -- yes it does
+R=/scratch/mohan227/prod/runs
+python -m qcsurrogate.eval.cb_random $R/s1loss/lam50/stage1/stage1.pt $R/s1loss/lam50/pretrain/stage1.pt \
+    $R/cb3_wide2/stage1/stage1.pt $R/cb3_wide2/pretrain/stage1.pt $R/cb3_w256/pretrain/stage1.pt \
+    $R/cb3_w256_wide2/pretrain/stage1.pt \
+    $R/s1seed/lam50_p0_f0/stage1/stage1.pt $R/s1seed/lam50_p0_f1/stage1/stage1.pt $R/s1seed/lam50_p1_f1/stage1/stage1.pt \
+    --plot-workers 8
+
