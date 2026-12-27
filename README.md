@@ -30,3 +30,6 @@ python -m qcsurrogate.eval.cb_random $R/s1loss/lam50/stage1/stage1.pt $R/s1loss/
     $R/s1seed/lam50_p0_f0/stage1/stage1.pt $R/s1seed/lam50_p0_f1/stage1/stage1.pt $R/s1seed/lam50_p1_f1/stage1/stage1.pt \
     --plot-workers 8
 
+
+# perform diagnostics - does QC3D labels equal cbexact labels (upto rounding errors)? -- yes it does
+CUDA_VISIBLE_DEVICES=0 python -m qcsurrogate.diagnostic.qc3d_labels batch_200_preprocessed --every 10
