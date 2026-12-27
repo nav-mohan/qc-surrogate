@@ -31,7 +31,7 @@ import torch
 
 from .. import cbexact as cx
 from ..cbexact import energy_stress  # noqa: F401
-from ..model.cb import FORMS, CBLocal
+from ..stage1.cb_mlp import FORMS, CBLocal
 
 COMP = ("E11", "E22", "E33", "E23", "E13", "E12")
 IJ = ((0, 0), (1, 1), (2, 2), (1, 2), (0, 2), (0, 1))

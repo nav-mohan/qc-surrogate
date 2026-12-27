@@ -1,7 +1,7 @@
-"""qcsurrogate.model.cb tests (synthetic EAM file from test_cbexact; no data needed).
+"""qcsurrogate.stage1.cb_mlp tests (synthetic EAM file from test_cbexact; no data needed).
 
-    python -m pytest tests/test_cb.py
-    python tests/test_cb.py OLD_CODE_DIR        same weights in the old ef_model.CBLocal: identical energies
+    python -m pytest tests/test_cb_mlp.py
+    python tests/test_cb_mlp.py OLD_CODE_DIR        same weights in the old ef_model.CBLocal: identical energies
 """
 import os
 import sys
@@ -12,7 +12,7 @@ import torch
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from qcsurrogate import cbexact as cx  # noqa: E402
-from qcsurrogate.model.cb import FORMS, CBLocal, cube_ops  # noqa: E402
+from qcsurrogate.stage1.cb_mlp import FORMS, CBLocal, cube_ops  # noqa: E402
 from test_cbexact import random_strains, write_setfl  # noqa: E402
 
 

@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from qcsurrogate import cbexact as cx  # noqa: E402
 from qcsurrogate.diagnostic import cb_random as cr  # noqa: E402
-from qcsurrogate.model.cb import CBLocal  # noqa: E402
+from qcsurrogate.stage1.cb_mlp import CBLocal  # noqa: E402
 from test_cbexact import write_setfl  # noqa: E402
 
 

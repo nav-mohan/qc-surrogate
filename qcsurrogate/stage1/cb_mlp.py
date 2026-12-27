@@ -28,7 +28,7 @@ import math
 import torch
 from torch import nn
 
-from .layers import MLP
+from ..layers import MLP
 
 FORMS = ("mlp", "harmonic", "harmonic+sym")
 
