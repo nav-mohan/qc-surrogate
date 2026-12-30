@@ -6,16 +6,19 @@ CONFIG, read_config
     - gen_share: percentage of samples from strain-bank vs random on-the-fly generated samples
     - pool : size of pool
     - refresh: how often to draw a fresh 1M sample 
-    - warmup: what fraction of `steps` should be dedicated for warmup i.e unweighted refreshing of pools
+    - warmup: during this first fraction of the run the pools are refreshed as usual but drawn from evenly, not by error
     - c : p_i = s_i/mean(s_i) + c. c is a constant probability so that we dont stop drawing strains the MLP has learned well lest it forgets 
-    - emax : used when drawing/generating a train/validation dataset. The maximum |E|
+    - emax : the maximum |E| of the generated strains, in training and in the validation dataset
     - e0 : the floor of the loss function to prevent division by 0
-    - p_ratio: loss funciton, ratio of p_S/p_W. starts out at 50,000. decays to 1.0 with LR
-    - lr : learning rate
-    - weight_decay: adam optimizer 
+    - p_e: loss function, the energy prefactor at the start (0.02). grows to 1.0 as LR falls
+    - p_ratio: loss funciton, ratio of p_S/p_E. starts out at 50,000. decays to 1.0 with LR
+    - optimizer: adamw or soap (see optimizer.py). suggested start for soap: lr=3e-3 beta1=0.95 beta2=0.95
+    - lr : learning rate at the start
+    - beta1, beta2, weight_decay: both optimizers 
+    - precond_every: soap only, how often its axes are updated (in steps)
     - batch: batch-size
-    - steps: number of training steps (like epochs, one step is one mini-batch)
-    - minutes : a time budget. if > 0 then it replaces steps. implemented in anticipation of autoresearch 
+    - steps: number of training steps (one step = one mini-batch)
+    - minutes : if > 0, a time budget (training minutes) that replaces `steps`
     - val_every: evaluate model on validaiton dataset every 5000 steps
     - n_val: size of validation dataset that was drawn/generated 
     - seed : random seed 
@@ -26,7 +29,7 @@ Stage 1: train the Cauchy-Born MLP (cb_mlp) on strains labelled by cbexact.
 
 Settings: CONFIG below, changed by the file, then by KEY=VALUE (e.g. gen_share=1 seed=2). A RUN_DIR that holds a
 checkpoint is resumed with its own settings (give none, or only the same ones).
-One step: a mini-batch from the sampler, its loss, AdamW. The learning rate falls as a cosine from lr to 0, and the
+One step: a mini-batch from the sampler, its loss, one step of the optimizer. The learning rate falls as a cosine from lr to 0, and the
 loss prefactors follow it (loss.prefactors). Every refresh steps the sampler makes a new pool, drawn from evenly during
 the first warmup share of the run, by the model's error afterwards. minutes > 0: the run ends after that much training
 time instead of after steps, the cosine stretched to fit (then not reproducible to the last digit).
@@ -45,32 +48,34 @@ import torch
 from .. import cbexact as cx, io
 from . import loss as ls
 from .cb_mlp import CBLocalMLP
+from .optimizer import make_optimizer
 from .sampler import Sampler
 
 CONFIG = dict(
     data="batch_200_preprocessed", potential="raw/Al-LEA.eam.alloy",                      # file/dir paths are relative to the repo
     form="harmonic+sym", hidden=256, depth=2,                                             # model
     gen_share=0.5, pool=1000000, refresh=1000, warmup=0.01, c=1.0, emax=0.30,             # sampler
-    e0=0.005, p_ratio=50000.0,                                                            # loss. e0 is the floor. p_ratio: p_s / p_e at the start
-    lr=1e-3, weight_decay=0.001, batch=8192, steps=1000000, minutes=0.0,                  # optimizer, length
+    e0=0.005, p_e=0.02, p_ratio=50000.0,                                                  # loss. e0 is the floor. at the start: p_e, and p_ratio = p_s / p_e
+    optimizer="adamw", lr=1e-3, beta1=0.9, beta2=0.999, weight_decay=0.001, precond_every=10,       # optimizer.make_optimizer
+    batch=8192, steps=1000000, minutes=0.0,                                               # length
     val_every=5000, n_val=200000, seed=0)
 
 
-def read_config(path, pairs):
-    """the settings given in the file and as KEY=VALUE, checked against CONFIG"""
+def read_config(path, pairs, known=CONFIG):
+    """the settings given in the file and as KEY=VALUE, checked against known (this script's CONFIG, or lbfgs.py's)"""
     new = {}
     if path:
         with open(path) as fh:
             new.update(json.load(fh))
     for p in pairs:
         k, _, v = p.partition("=")
-        new[k] = v if isinstance(CONFIG.get(k), str) else json.loads(v)
+        new[k] = v if isinstance(known.get(k), str) else json.loads(v)
     for k, v in new.items():
-        if k not in CONFIG:
-            raise ValueError(f"unknown setting {k!r}; known: {', '.join(CONFIG)}")
-        if isinstance(CONFIG[k], str) != isinstance(v, str) or (isinstance(CONFIG[k], int) and v != int(v)):
-            raise ValueError(f"{k}={v!r}: expected a value like {CONFIG[k]!r}")
-        new[k] = type(CONFIG[k])(v)
+        if k not in known:
+            raise ValueError(f"unknown setting {k!r}; known: {', '.join(known)}")
+        if isinstance(known[k], str) != isinstance(v, str) or (isinstance(known[k], int) and v != int(v)):
+            raise ValueError(f"{k}={v!r}: expected a value like {known[k]!r}")
+        new[k] = type(known[k])(v)
     return new
 
 
@@ -118,11 +123,13 @@ def train(out, given, device, stop_at=None):
     # check if we are resuming an earlier run
     if os.path.exists(last):
         ck = torch.load(last, map_location="cpu")
-        diff = [k for k in given if given[k] != ck["config"][k]]
+        cfg = {**CONFIG, **ck["config"]} # settings added to CONFIG after that run started get their defaults
+        diff = [k for k in given if given[k] != cfg[k]]
         if diff:
             raise ValueError(f"{out} was started with other values of {diff}: use a new directory")
-        cfg = ck["config"]
 
+    if cfg["optimizer"] not in ("adamw", "soap"): # stop here, not after loading the bank
+        raise ValueError(f"optimizer {cfg['optimizer']!r}: adamw or soap")
     if cfg["val_every"] % cfg["refresh"]:
         raise ValueError("val_every must be a multiple of refresh")
 
@@ -153,8 +160,8 @@ def train(out, given, device, stop_at=None):
     # create the CB-MLP 
     cb_mlp = CBLocalMLP(cfg["hidden"], cfg["form"], depth=cfg["depth"]).to(device)
     
-    # initialize the Adam-Optimizer
-    opt = torch.optim.AdamW(cb_mlp.parameters(), lr=cfg["lr"], betas=(0.9, 0.999), weight_decay=cfg["weight_decay"])
+    # initialize the optimizer (adamw or soap)
+    opt = make_optimizer(cb_mlp.parameters(), cfg)
     
     step = 0
     used = 0.0 
@@ -182,7 +189,7 @@ def train(out, given, device, stop_at=None):
         seconds = used + time.time() - t0
         done = seconds / (60 * cfg["minutes"]) if cfg["minutes"] > 0 else step / cfg["steps"]    # share of the run, 0 to 1
         x = 0.5 * (1 + math.cos(math.pi * min(done, 1.0)))                                # learning rate / its start
-        p = ls.prefactors(x, start=(0.02, 0.02 * cfg["p_ratio"]))
+        p = ls.prefactors(x, start=(cfg["p_e"], cfg["p_e"] * cfg["p_ratio"]))
         
         # evaluate validation-loss, write to CSV log file, overwrite stage1_last_checkpoint.pt
         if done >= 1 or (step % cfg["val_every"] == 0 and step > (ck["step"] if ck else 0)): 
