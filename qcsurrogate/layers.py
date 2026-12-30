@@ -16,9 +16,11 @@ class MLP(nn.Module):
         super().__init__()
         if depth < 1:
             raise ValueError("depth >= 1")
+
         layers = [nn.Linear(n_in, hidden), nn.SiLU()]
         for _ in range(depth - 1):
             layers += [nn.Linear(hidden, hidden), nn.SiLU()]
+
         self.net = nn.Sequential(*layers, nn.Linear(hidden, n_out))
         self.norm = nn.LayerNorm(n_out) if layernorm else nn.Identity()
 

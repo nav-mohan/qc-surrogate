@@ -13,7 +13,7 @@ import torch
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from qcsurrogate import cbexact as cx  # noqa: E402
-from qcsurrogate.stage1.cb_mlp import CBLocal  # noqa: E402
+from qcsurrogate.stage1.cb_mlp import CBLocalMLP  # noqa: E402
 from qcsurrogate.stage1 import loss as ls, sampler as sm  # noqa: E402
 from test_cbexact import write_setfl  # noqa: E402
 
@@ -32,7 +32,7 @@ def setup(tmp_path):
 
 def make_model(cbx, hidden=32):
     torch.manual_seed(0)
-    cb = CBLocal(hidden, scale=0.01)
+    cb = CBLocalMLP(hidden, scale=0.01)
     cb.set_elastic(*cbx.elastic())
     return cb
 

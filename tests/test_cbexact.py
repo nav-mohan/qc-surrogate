@@ -56,7 +56,7 @@ def test_physics(tmp_path):
     assert abs(float(cbx.W(torch.zeros(1, 3, 3, dtype=torch.float64))[0])) < 1e-12
     # F continuous in value and slope at rho_max (linear extrapolation)
     h = 1e-7
-    rr = torch.tensor([eam.rhomax - h, eam.rhomax, eam.rhomax + h], dtype=torch.float64)
+    rr = torch.tensor([eam.rhobar_max - h, eam.rhobar_max, eam.rhobar_max + h], dtype=torch.float64)
     Fv = eam.F(rr)
     assert abs(float((Fv[2] - Fv[1]) - (Fv[1] - Fv[0]))) < 1e-12
     # a homogeneously deformed lattice: the central atom's EAM energy = W, including compression past rho_max
@@ -67,7 +67,7 @@ def test_physics(tmp_path):
         E, rhobar = cx.eam_energies(eam, torch.tensor(x), pairs, cbx.e_ref)
         Eg = torch.tensor(0.5 * (Fm.T @ Fm - np.eye(3)))[None]
         assert abs(float(E[k] - cbx.W(Eg)[0])) < 1e-10
-        crossed |= float(rhobar[k]) > eam.rhomax
+        crossed |= float(rhobar[k]) > eam.rhobar_max
     assert crossed                                                           # 0.9 compression is past rho_max
     # stress: autograd vs finite differences; elastic constants: cubic symmetry
     E = random_strains(4, 0.03).requires_grad_(True)

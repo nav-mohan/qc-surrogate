@@ -1,6 +1,6 @@
 """
 generates the "strain-bank" - a collection of tet-elements which would be useful for our training 
-the snapshots by default have ~99% small-strain local elements 
+the snapshots by default have ~93% small-strain local elements, 7% mixed
 most of our errors are in a few high-strain elements and mixed-elements
 so sampling tets from the snapshots naively would under-represent high-strains and mixed
 we scan through all snapshots and keep 
@@ -16,7 +16,7 @@ the bank is written out as an NPZ file of all the snapshots we kept and an assoc
 
 The strain bank for stage 1: element strains of the training snapshots, thinned where they are common.
 
-    python -m qcsurrogate.preprocess.strain_bank ef_data [--part train] [--threshold 0.05] [--frac 0.02] [--seed 0] [--jobs 8]
+    python -m qcsurrogate.preprocess.strain_bank ef_data [--part train] [--threshold 0.08] [--frac 0.02] [--seed 0] [--jobs 8]
 
 Elements: every element of a mesh with at least one local or padding node (elements with only nonlocal
 nodes carry no Cauchy-Born energy), from MESH/mesh_tets.npz; 'mixed' = at least one nonlocal node (node
@@ -89,7 +89,7 @@ def bank_mesh(job):
         computes strain E
         compute frobenius norm |E| -- this is what we sample on p(|E|) -- but maybe we should be sampling on each componenet E_{ij}
         based on |E| assign a "keep" probability 
-            if |E| > THRESHOLD (default 0.05) then keep it with probability 1
+            if |E| > THRESHOLD (default 0.08) then keep it with probability 1
             if element is mixed then keep it with probabiltiy 1
             if element is local but |E| < THRESHOLD then keep with probability q (default 2%)
 
@@ -110,7 +110,7 @@ def bank_mesh(job):
     return {name: np.concatenate(v) for name, v in out.items()}, len(T) * len(files)
 
 
-def build(data_dir, part="train", threshold=0.05, frac=0.02, seed=0, jobs=8, root=None):
+def build(data_dir, part="train", threshold=0.08, frac=0.02, seed=0, jobs=8, root=None):
     """
     Run the above desribed process in parallel 
     save the "bank" of tet-elements to NPZ file along with JSON metadata
@@ -143,7 +143,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("data_dir")
     ap.add_argument("--part", default="train")
-    ap.add_argument("--threshold", type=float, default=0.05)
+    ap.add_argument("--threshold", type=float, default=0.08)
     ap.add_argument("--frac", type=float, default=0.02)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--jobs", type=int, default=8)

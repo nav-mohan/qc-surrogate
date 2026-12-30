@@ -1,5 +1,5 @@
 """
-The CB MLP - its trained on tet-element dataset. input is deformation-gradient from nodal positions. target is W,S. 
+The CB MLP - its trained on tet-element dataset. input is strain-tensor E from nodal positions. target is W,S. 
 it uses element_strain routine from cbexact.py for splitting the predicted W into nodal energies.
 the errors are evaluated on per-node
 
@@ -75,12 +75,14 @@ def voigt(e):
     return torch.stack([e[:, 0, 0], e[:, 1, 1], e[:, 2, 2], r2 * e[:, 0, 1], r2 * e[:, 1, 2], r2 * e[:, 0, 2]], 1)
 
 
-class CBLocal(nn.Module):
+class CBLocalMLP(nn.Module):
     def __init__(self, hidden=128, form="harmonic+sym", mu=0.0, scale=1.0, strain_scale=0.02, depth=2):
         super().__init__()
         if form not in FORMS:
             raise ValueError(f"form {form!r}: one of {FORMS}")
-        self.net = MLP(10 if form == "harmonic+sym" else 6, 1, hidden, layernorm=False, depth=depth)
+        fv_dim = 10 if form == "harmonic+sym" else 6 # feature-vector dimension
+
+        self.net = MLP(n_in = fv_dim, n_out=1, hidden=hidden, layernorm=False, depth=depth)
         self.register_buffer("form_id", torch.tensor(FORMS.index(form)))       # saved with the weights
         self.register_buffer("mu", torch.tensor(float(mu)))
         self.register_buffer("scale", torch.tensor(float(scale)))
@@ -99,13 +101,31 @@ class CBLocal(nn.Module):
         super()._load_from_state_dict(sd, prefix, *args, **kwargs)
 
     def set_elastic(self, S0, C):
-        """S0 (3, 3), C (3, 3, 3, 3), averaged over the cube operations (exact for a cubic crystal; removes round-off)"""
-        P = cube_ops(torch.float64, self.S0.device)
-        self.S0.copy_(torch.einsum("pia,pjb,ab->ij", P, P, S0.double()) / len(P))
+        """
+        this function doesnt do anything physically significant. 
+        it takes the S0 (stress-tensor at zero-strain) and averages them over the 48 symmetric permutations of S0
+        theoretically speaking, those 48 permuations should be identical to the original S0 so the averaging process shouldnt change S0's value 
+        Same averaging process is also done for C (the zero-strain stiffness-tensor)
+        S0 and C are stress/stiffness at zero-strain. they are set externally by train.py 
+        S0 (3, 3), C (3, 3, 3, 3), averaged over the cube operations (exact for a cubic crystal; removes round-off)"""
+        
+        # P is a tensor of shapre 48 x 3 x 3
+        P = cube_ops(torch.float64, self.S0.device) 
+        
+        # compute P.S0.P^T for each of the 48 P and average over 48
+        # $S'_{ij} = \sum_{a,b} P_{ia} P_{jb} S_{ab}$
+        
+        self.S0.copy_(torch.einsum("pia,pjb,ab->ij", P, P, S0.double()) / len(P)) 
+        
+        # compute average of C over P
+        # $C'_{ijkl} = \sum_{a,b,c,d} P_{ia} P_{jb} P_{kc} P_{ld} \, C_{abcd}$
         self.C.copy_(torch.einsum("pia,pjb,pkc,pld,abcd->ijkl", P, P, P, P, C.double()) / len(P))
 
     def energy(self, E):
-        """W (m,) eV/atom for symmetric strains E (m, 3, 3)"""
+        """
+        CB-MLP predicts energy for strain E
+        W (m,) eV/atom for symmetric strains E (m, 3, 3)
+        """
         dtype = self.net.net[0].weight.dtype
         e = E.double() / self.strain_scale
         if self.form == "mlp":
@@ -114,15 +134,53 @@ class CBLocal(nn.Module):
             raise RuntimeError(f"form {self.form!r}: elastic constants not set (set_elastic)")
         Ed = E.double()
         S0, C = self.S0.double(), self.C.double()                       # float64 even after .float()
-        harm = torch.einsum("ij,bij->b", S0, Ed) + 0.5 * torch.einsum("bij,ijkl,bkl->b", Ed, C, Ed)
-        feat = cubic_invariants if self.form == "harmonic+sym" else voigt
-        z = torch.zeros(1, 3, 3, dtype=e.dtype, device=e.device)
-        g = self.net(feat(e).to(dtype))[:, 0] - self.net(feat(z).to(dtype))[0, 0]
+        
+        # evaluate the zero-strain harmonic contribution to the energy = S0*E + 0.5*C*E^2
+        harm = torch.einsum("ij,bij->b", S0, Ed) + 0.5 * torch.einsum("bij,ijkl,bkl->b", Ed, C, Ed) 
+        
+        # create feature-vector (10D cubic_invariants or 6D voigt) 
+        feat_E = None # feature-vector for current strain E
+        feat_Z = None # feature-vector for zero-strain state 
+        zero_strain = torch.zeros(1, 3, 3, dtype=e.dtype, device=e.device) # zero-strain tensor
+        if self.form == "harmonic": # for harmonic-MLP construct the 6-D feature-vector
+            feat_E = voigt(e).to(dtype)
+            feat_Z = voigt(zero_strain).to(dtype)
+        else: # for harmonic+sym construct the 10-D feature-vector
+            feat_E = cubic_invariants(e).to(dtype)
+            feat_Z = cubic_invariants(zero_strain).to(dtype)
+
+        g = self.net(feat_E)[:, 0] - self.net(feat_Z)[0, 0] # subtract zero-strain evaluation from every evaluation
+        
+        # g is the zero-subtracted MLP-output 
+        # final energy has 2 terms 
+        #       the first term is the zero-strain harmonic term we evaluated earlier
+        #       the second term is the anharmonic non-linear contrbution. 
         return harm.to(dtype) + self.scale * (e * e).sum((1, 2)).to(dtype) * g
 
     def node_energies(self, x, tets, Dinv, tet_w):
-        """QC3D's local energies (n,) of nodes x (n, 3): sum over elements of tet_w[e, alpha] W(E_e)"""
-        from ..cbexact import element_strain
-        W = self.energy(element_strain(x, tets.long(), Dinv.to(x.dtype)))
-        contrib = (tet_w.to(W.dtype) * W[:, None]).reshape(-1)
-        return torch.zeros(len(x), dtype=W.dtype, device=x.device).index_add(0, tets.reshape(-1).long(), contrib)
+        """
+        split the tet-elements energy W into individual node's contribution 
+        x : deformed configuration 
+        tets : connectivity matrix of shape (num_tets,4) - which node is connected to which node?
+        tet_w : weight matrix of shape (num_tets,4) - how is the tet's W split across each of its 4 nodes? 
+        Dinv : d/dX, the derivative w.r.t reference configuatoin. Helps speed-up computing deformation-gradient
+
+        QC3D's local energies (n,) of nodes x (n, 3): sum over elements of tet_w[e, alpha] W(E_e)
+        """
+        
+        from ..cbexact import element_strain # import it in here to avoid circular import issues 
+        
+        # evaluate strains of all tets in one go. then evaluate energies of all tets in one go. parallelized on a GPU 
+        W_elem = self.energy(element_strain(x, tets.long(), Dinv.to(x.dtype)))
+        
+        # conrtib is a 1D array of length (num_tets * 4) and it contains each tet's contribution to its 4 nodes 
+        contrib = (tet_w.to(W_elem.dtype) * W_elem[:, None]).reshape(-1) 
+
+        # in contrib, the same node appears multiple times because tets share nodes. 
+        # so to get the energy of a node, contrib needs to be summed over each unique node. 
+        E_node = torch.zeros(len(x), dtype=W_elem.dtype, device=x.device) # a placeholder of zeros
+        node_idx = tets.reshape(-1).long()
+        # index_add is a scatter-reduce operation. it accumulate all element contributions onto their respective nodes
+        return E_node.index_add(0, node_idx, contrib)
+
+

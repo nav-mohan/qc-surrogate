@@ -31,7 +31,7 @@ import torch
 
 from .. import cbexact as cx
 from ..cbexact import energy_stress  # noqa: F401
-from ..stage1.cb_mlp import FORMS, CBLocal
+from ..stage1.cb_mlp import FORMS, CBLocalMLP
 
 COMP = ("E11", "E22", "E33", "E23", "E13", "E12")
 IJ = ((0, 0), (1, 1), (2, 2), (1, 2), (0, 2), (0, 1))
@@ -60,13 +60,13 @@ def random_strains(n, box, seed, dev):
 
 
 def load_cb(path, dev):
-    """the CBLocal of a checkpoint (keys cb.*), built with the width, depth and form stored in it"""
-    sd = {k[3:]: v for k, v in torch.load(path, map_location="cpu", weights_only=False)["model"].items() if k.startswith("cb.")}
+    """the CBLocalMLP of a checkpoint (keys cb_mlp.*), built with the width, depth and form stored in it"""
+    sd = {k[7:]: v for k, v in torch.load(path, map_location="cpu", weights_only=False)["model"].items() if k.startswith("cb_mlp.")}
     form = FORMS[int(sd["form_id"])] if int(sd["form_id"]) < len(FORMS) else None
     if form is None:
         raise ValueError(f"{path}: cb form id {int(sd['form_id'])} is not one of {FORMS}")
     depth = sum(1 for k in sd if k.startswith("net.net.") and k.endswith(".weight")) - 1
-    cb = CBLocal(sd["net.net.0.weight"].shape[0], form, depth=depth)
+    cb = CBLocalMLP(sd["net.net.0.weight"].shape[0], form, depth=depth)
     cb.load_state_dict(sd)
     return cb.to(dev).eval()
 
@@ -182,7 +182,7 @@ def run_bank(a, names, cbx, dev, chunk=500000):
         Wx, Sx = energy_stress(cbx.W, E)
         en, Sn = torch.linalg.matrix_norm(E), torch.linalg.matrix_norm(Sx)
         detF = torch.sqrt(torch.linalg.det(2 * E + torch.eye(3, dtype=E.dtype, device=dev)))
-        past = (cbx.rhobar(E) > cbx.eam.rhomax).double()
+        past = (cbx.rhobar(E) > cbx.eam.rhobar_max).double()
         n_past += int(past.sum())
         en_r = [min(en_r[0], float(en.min())), max(en_r[1], float(en.max()))]
         g = torch.bucketize(en, edges, right=True) + mx.long() * (G // 2)
@@ -253,7 +253,7 @@ def main():
     en = torch.linalg.matrix_norm(E).cpu().numpy()
     W_abs, S_abs = Wx.abs().cpu().numpy(), torch.linalg.matrix_norm(Sx).cpu().numpy()
     detF = torch.sqrt(torch.linalg.det(2 * E + torch.eye(3, dtype=E.dtype, device=E.device))).cpu().numpy()
-    past = (cbx.rhobar(E) > cbx.eam.rhomax).cpu().numpy()
+    past = (cbx.rhobar(E) > cbx.eam.rhobar_max).cpu().numpy()
     print(f"  {past.mean():.1%} of the strains past rho_max (det F {detF[past].max() if past.any() else float('nan'):.3f} "
           f"at most there)", flush=True)
     pool = ProcessPoolExecutor(a.plot_workers, mp_context=get_context("spawn")) if a.plot_workers else None

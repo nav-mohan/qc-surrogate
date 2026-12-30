@@ -1,7 +1,7 @@
 """qcsurrogate.stage1.cb_mlp tests (synthetic EAM file from test_cbexact; no data needed).
 
     python -m pytest tests/test_cb_mlp.py
-    python tests/test_cb_mlp.py OLD_CODE_DIR        same weights in the old ef_model.CBLocal: identical energies
+    python tests/test_cb_mlp.py OLD_CODE_DIR        same weights in the old ef_model.CBLocalMLP: identical energies
 """
 import os
 import sys
@@ -12,13 +12,13 @@ import torch
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from qcsurrogate import cbexact as cx  # noqa: E402
-from qcsurrogate.stage1.cb_mlp import FORMS, CBLocal, cube_ops  # noqa: E402
+from qcsurrogate.stage1.cb_mlp import FORMS, CBLocalMLP, cube_ops  # noqa: E402
 from test_cbexact import random_strains, write_setfl  # noqa: E402
 
 
 def model(form, tmp, seed=0, depth=2):
     torch.manual_seed(seed)
-    m = CBLocal(hidden=32, form=form, mu=0.01, scale=0.002, depth=depth)
+    m = CBLocalMLP(hidden=32, form=form, mu=0.01, scale=0.002, depth=depth)
     p = os.path.join(tmp, "syn.eam.alloy")
     if not os.path.exists(p):
         write_setfl(p)
@@ -73,14 +73,14 @@ def test_node_energies(form, tmp_path):
 
 
 def compare_with_old(old_dir, tmp="/tmp"):
-    """the same weights in the old ef_model.CBLocal and the new one give the same energies, every form"""
+    """the same weights in the old ef_model.CBLocalMLP and the new one give the same energies, every form"""
     sys.path.insert(0, old_dir)
     import ef_model
     E = torch.cat([random_strains(1000, 0.03), random_strains(1000, 0.1, 1)])
     for form in FORMS:
         new = model(form, tmp)
         new.net.float()                                    # MLP in float32 as trained; S0, C stay float64
-        old = ef_model.CBLocal(32, 0.01, 0.002, form=form)
+        old = ef_model.CBLocalMLP(32, 0.01, 0.002, form=form)
         old.load_state_dict(new.state_dict())
         old.net.float()
         with torch.no_grad():

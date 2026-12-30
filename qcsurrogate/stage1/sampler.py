@@ -70,7 +70,7 @@ class Sampler:
         self.parts = [p for p in (("bank", 0, pool - n_gen), ("generated", pool - n_gen, pool)) if p[2] > p[1]]
         self.score = None
 
-    def refresh(self, score=None):
+    def refresh(self, score_lambda=None):
         """
         - rebuilds the 1M pool periodically (every ~1000 steps)
         - keep log of the loss 
@@ -80,21 +80,27 @@ class Sampler:
         - generate new ones 
         - computes exact W,S using cbexact and evaluates the score of the model s_i for each strain i
         - then redraw strain i with probability p_i = s_i/mean(s_i) + c where c is just some constant. it ensures that we dont completely ignore strains that the model has learned well. 
+        - score_lambda is a callable function. not a value. we can externally define how the Sampler should score errors
 
-        a new pool, weighted by score(E, W, S) (None: drawn from evenly). Returns numbers to log about the old pool
+        a new pool, weighted by score_lambda(E, W, S) (None: drawn from evenly). Returns numbers to log about the old pool
         (max_repeats: most draws of one strain; top_fixed: its 1 % worst strains' mean score now / when it was made)
         and, per part of the new one, the mean score and the share of draws going to its 1 % worst strains"""
-        info, dev = {}, self.gen.device
+        
+        sampler_info = {}
+        dev = self.gen.device
+
         if self.score is not None:
-            info["max_repeats"] = int(self.drawn.max())
-            if score is not None:
+            sampler_info["max_repeats"] = int(self.drawn.max())
+            if score_lambda is not None:
                 top = self.score.topk(max(1, len(self.score) // 100)).indices
-                info["top_fixed"] = float(score(self.E[top], self.W[top], self.S[top]).double().mean() / self.score[top].mean())
+                sampler_info["top_fixed"] = float(score_lambda(self.E[top], self.W[top], self.S[top]).double().mean() / self.score[top].mean())
+        
         E = []
+        
         for name, a, b in self.parts:
             if name == "bank":
                 i = torch.randint(len(self.bank), (b - a,), device=dev, generator=self.gen).cpu()
-                E.append(self.bank[i].to(dev).double()[:, [0, 5, 4, 5, 1, 3, 4, 3, 2]].view(-1, 3, 3))
+                E.append(self.bank[i].to(dev).double()[:, [0, 5, 4, 5, 1, 3, 4, 3, 2]].view(-1, 3, 3)) # that strange index is just rearraning [e0,e1,e2,e3,e4,e5] --> [[e0 e5 e4] [e5 e1 e3] [e4 e3 e2]]
             else:
                 E.append(generate(b - a, self.emax, self.detF, self.gen))
         self.E = torch.cat(E)
@@ -102,20 +108,22 @@ class Sampler:
             raise ValueError("a strain reaches beyond cbexact's neighbour list: raise its margin")
         self.W, self.S = energy_stress(self.cbx.W, self.E)
         self.drawn = torch.zeros(len(self.E), dtype=torch.long, device=dev)
-        self.score = None if score is None else score(self.E, self.W, self.S).double()
-        if score is not None and not bool((torch.isfinite(self.score) & (self.score >= 0)).all()):
-            raise ValueError("score: negative or not finite")
+        self.score = None 
+        if score_lambda is not None:
+            self.score = score_lambda(self.E, self.W, self.S).double()
+            if not bool((torch.isfinite(self.score) & (self.score >= 0)).all()):
+                raise ValueError("score: negative or not finite")
         self.cdf = []
         for name, a, b in self.parts:
             p = torch.ones(b - a, dtype=torch.float64, device=dev)
-            if score is not None:
+            if score_lambda is not None:
                 s = self.score[a:b]
                 p = s / s.mean().clamp(min=1e-300) + self.c
-                info[f"{name}_score"] = float(s.mean())
-                info[f"{name}_top_share"] = float(p[s.topk(max(1, len(s) // 100)).indices].sum() / p.sum())
+                sampler_info[f"{name}_score"] = float(s.mean())
+                sampler_info[f"{name}_top_share"] = float(p[s.topk(max(1, len(s) // 100)).indices].sum() / p.sum())
             cdf = p.cumsum(0)
             self.cdf.append(cdf / cdf[-1])
-        return info
+        return sampler_info
 
     def batch(self, n):
         """

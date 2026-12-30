@@ -1,5 +1,5 @@
 """
-parse the generator_output.csv file, assigns 80% of meshes to train, 20% val, 20% test (those are the default percentages)
+parse the generator_output.csv file, assigns 80% of meshes to train, 10% val, 10% test (those are the default percentages)
 write out the metadata split.json file 
 a mesh should contribute only to train or val or test 
 it reads the .bin files only to ensure 

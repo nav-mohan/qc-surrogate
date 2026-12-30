@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from qcsurrogate import cbexact as cx  # noqa: E402
 from qcsurrogate.diagnostic import cb_random as cr  # noqa: E402
-from qcsurrogate.stage1.cb_mlp import CBLocal  # noqa: E402
+from qcsurrogate.stage1.cb_mlp import CBLocalMLP  # noqa: E402
 from test_cbexact import write_setfl  # noqa: E402
 
 
@@ -32,9 +32,9 @@ def test_bank(tmp_path, monkeypatch, capsys):
     d.mkdir(parents=True)
     cbx = cx.CBExact(cx.EAM(pot))
     torch.manual_seed(0)
-    cb = CBLocal(16)
+    cb = CBLocalMLP(16)
     cb.set_elastic(*cbx.elastic())
-    torch.save({"model": {f"cb.{k}": v for k, v in cb.state_dict().items()}}, d / "stage1.pt")
+    torch.save({"model": {f"cb_mlp.{k}": v for k, v in cb.state_dict().items()}}, d / "stage1.pt")
     rng = np.random.default_rng(0)
     c = (rng.uniform(-1, 1, (3000, 6)) * rng.uniform(0, 0.1, (3000, 1))).astype(np.float32)
     mixed, q = rng.random(3000) < 0.5, np.where(rng.random(3000) < 0.5, 1.0, 0.25).astype(np.float32)
