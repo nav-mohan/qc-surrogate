@@ -1,0 +1,23 @@
+{
+ "data": "batch_200_preprocessed",
+ "potential": "raw/Al-LEA.eam.alloy",
+ "form": "harmonic+sym",
+ "hidden": 256,
+ "depth": 2,
+ "gen_share": 1.0,
+ "pool": 1000000,
+ "refresh": 1000,
+ "warmup": 0.01,
+ "c": 1.0,
+ "emax": 0.3,
+ "e0": 0.005,
+ "p_ratio": 50000.0,
+ "lr": 0.001,
+ "weight_decay": 0.001,
+ "batch": 8192,
+ "steps": 1000000,
+ "minutes": 0.0,
+ "val_every": 5000,
+ "n_val": 200000,
+ "seed": 4
+}
