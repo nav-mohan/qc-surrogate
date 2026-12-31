@@ -7,7 +7,7 @@ Training strains for stage 1, drawn in proportion to the model's current error (
     s = Sampler(CBExact(eam, margin=1.6, device=dev), bank="DATA/strain_bank_train.npz", gen_share=0.5, seed=0)
     s.refresh()                      # warm-up: a new pool, drawn from evenly
     s.refresh(score)                 # after it: a new pool, drawn from by error; every ~1000 steps
-    E, W, S = s.batch(8192)          # every step
+    i = s.draw(8192)                 # every step: positions in s.E, s.W, s.S
 
 The pool: strains with their exact W and S (cbexact, calculated once per pool), in two parts:
     bank        real QC3D strains, picked evenly from the bank as stored (already richer in rare strains than QC3D)
@@ -125,15 +125,20 @@ class Sampler:
             self.cdf.append(cdf / cdf[-1])
         return sampler_info
 
-    def batch(self, n):
+    def draw(self, n):
         """
         - every training step draws n strains using p_i = s_i/mean(s_i) + c
-        (E (n, 3, 3), W (n,), S (n, 3, 3)) of n strains, float64; gen_share of them generated"""
+        their positions (n,) in the pool; gen_share of them generated"""
         i = []
         for (name, a, b), cdf in zip(self.parts, self.cdf):
             m = n if len(self.parts) == 1 else round(n * self.gen_share) if name == "generated" else n - round(n * self.gen_share)
             u = torch.rand(m, dtype=torch.float64, device=self.gen.device, generator=self.gen)
             i.append(a + torch.searchsorted(cdf, u, right=True).clamp(max=b - a - 1))
         i = torch.cat(i)
-        self.drawn += torch.bincount(i, minlength=len(self.drawn))
+        self.drawn.index_add_(0, i, torch.ones_like(i))                                  # not bincount: Python would wait for the GPU
+        return i
+
+    def batch(self, n):
+        """(E (n, 3, 3), W (n,), S (n, 3, 3)) of n drawn strains, float64"""
+        i = self.draw(n)
         return self.E[i], self.W[i], self.S[i]
