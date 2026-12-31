@@ -1,5 +1,5 @@
 """
-Stage 1 with L-BFGS, from scratch or as a polish of a trained model.
+Stage 1 with L-BFGS or full BFGS (method=bfgs), from scratch or as a polish of a trained model.
 
     python -m qcsurrogate.stage1.lbfgs RUN_DIR [KEY=VALUE ...]                              from scratch
     python -m qcsurrogate.stage1.lbfgs RUN_DIR init=runs/.../stage1.pt [KEY=VALUE ...]      polish that model
@@ -15,7 +15,8 @@ CONFIG
     - data, potential, form, hidden, depth, gen_share, emax, e0, n_val, seed : as in train.py (form, hidden, depth: scratch only)
     - n_strains : size of the fixed training set
     - evals : how many evaluations in total
-    - history : how many past steps L-BFGS remembers
+    - method : lbfgs, or bfgs (optimizer.BFGS: remembers all steps, in a matrix of 8 n^2 bytes for n weights)
+    - history : how many past steps L-BFGS remembers (bfgs: not used)
     - val_every : validate and save every so many evaluations
     - chunk : strains per forward/backward pass (memory only, no effect on the result)
 Writes in RUN_DIR: config.json, log.csv, stage1.pt (updated at every validation: a stopped run can be continued with
@@ -33,11 +34,12 @@ import torch
 from .. import cbexact as cx, io
 from . import loss as ls
 from .cb_mlp import CBLocalMLP
+from .optimizer import BFGS
 from .sampler import Sampler
 from .train import CONFIG as TRAIN_CONFIG, output_scale, read_config, save
 
 SHARED = ("data", "potential", "form", "hidden", "depth", "gen_share", "emax", "e0", "n_val", "seed")
-CONFIG = {**{k: TRAIN_CONFIG[k] for k in SHARED}, **dict(init="", n_strains=1000000, evals=1600, history=100, val_every=100, chunk=50000)}
+CONFIG = {**{k: TRAIN_CONFIG[k] for k in SHARED}, **dict(init="", method="lbfgs", n_strains=1000000, evals=1600, history=100, val_every=100, chunk=50000)}
 
 
 def start_model(cfg, cbx, E, W, device):
@@ -54,6 +56,8 @@ def start_model(cfg, cbx, E, W, device):
 
 def train(out, given, device):
     cfg = {**CONFIG, **given}
+    if cfg["method"] not in ("lbfgs", "bfgs"):
+        raise ValueError(f"method {cfg['method']!r}: lbfgs or bfgs")
     if os.path.exists(os.path.join(out, "stage1.pt")):
         raise ValueError(f"{out} already holds a stage1.pt: use a new directory")
 
@@ -74,8 +78,11 @@ def train(out, given, device):
     with open(os.path.join(out, "config.json"), "w") as fh:
         json.dump(cfg, fh, indent=1)
 
-    opt = torch.optim.LBFGS(cb_mlp.parameters(), lr=1, max_iter=20, max_eval=25, history_size=cfg["history"],
-                            tolerance_grad=0, tolerance_change=0, line_search_fn="strong_wolfe")
+    if cfg["method"] == "bfgs":
+        opt = BFGS(cb_mlp.parameters(), max_iter=20)
+    else:
+        opt = torch.optim.LBFGS(cb_mlp.parameters(), lr=1, max_iter=20, max_eval=25, history_size=cfg["history"],
+                                tolerance_grad=0, tolerance_change=0, line_search_fn="strong_wolfe")
     evals, rows, t0 = 0, [], time.time()
 
     def closure():
@@ -115,7 +122,7 @@ def train(out, given, device):
     next_log = cfg["val_every"]
     while evals < cfg["evals"]:
         before = evals
-        opt.step(closure)                                                                 # up to 20 L-BFGS iterations
+        opt.step(closure)                                                                 # up to 20 iterations
         stalled = evals - before <= 1                                                     # it found no step to take
         if evals >= next_log or evals >= cfg["evals"] or stalled:
             with torch.enable_grad():
@@ -124,7 +131,7 @@ def train(out, given, device):
             log(loss)
             next_log = evals + cfg["val_every"]
         if stalled:
-            print("L-BFGS stalled: no further step lowers the loss")
+            print(f"{cfg['method']} stalled: no further step lowers the loss")
             break
 
     # the final score, of the model as stored (float32)

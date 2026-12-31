@@ -12,7 +12,7 @@ import torch
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from qcsurrogate.stage1 import train as tr  # noqa: E402
-from qcsurrogate.stage1.optimizer import SOAP, make_optimizer  # noqa: E402
+from qcsurrogate.stage1.optimizer import BFGS, SOAP, make_optimizer  # noqa: E402
 from test_train import SMALL, repo  # noqa: E402, F401
 
 SOAP_CFG = dict(optimizer="soap", lr=3e-3, beta1=0.95, beta2=0.95)
@@ -65,6 +65,29 @@ def test_soap_narrow_valley():
             assert torch.allclose(Q.T @ Q, torch.eye(20, dtype=torch.float64), atol=1e-10)
     print(loss)
     assert loss["soap"] < 0.1 * loss["adam"]
+
+
+def test_bfgs():
+    """Rosenbrock's curved valley in 10-D: BFGS reaches the minimum; then it stalls and stops asking for evaluations"""
+    p = [torch.nn.Parameter(torch.full((2, 3), -1.0, dtype=torch.float64)), torch.nn.Parameter(torch.full((4,), 1.2, dtype=torch.float64))]
+    opt, n = BFGS(p), [0]
+
+    def closure():
+        n[0] += 1
+        opt.zero_grad()
+        x = torch.cat([q.reshape(-1) for q in p])
+        f = (100 * (x[1:] - x[:-1] ** 2) ** 2 + (1 - x[:-1]) ** 2).sum()
+        f.backward()
+        return f.detach()
+    for _ in range(30):
+        opt.step(closure)
+    assert max(float((q - 1).abs().max()) for q in p) < 1e-6 and n[0] < 400
+    H = opt.state[p[0]]["H"]
+    assert torch.allclose(H, H.T, rtol=1e-6)
+    before = n[0]
+    opt.state[p[0]]["stalled"] = True
+    opt.step(closure)
+    assert n[0] == before
 
 
 def test_train_with_soap(repo):  # noqa: F811

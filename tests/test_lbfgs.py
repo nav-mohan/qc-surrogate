@@ -23,6 +23,16 @@ def losses(d):
         return [float(r["loss"]) for r in csv.DictReader(fh)][1:]                         # the first row has none
 
 
+def test_bfgs(repo):  # noqa: F811
+    """full BFGS in the same script: learns, and gets lower than L-BFGS with a short memory at equal work"""
+    b, m = str(repo / "bfgs"), str(repo / "short")
+    lbfgs.train(b, {**SET, "hidden": 16, "evals": 300, "method": "bfgs"}, "cpu")
+    lbfgs.train(m, {**SET, "hidden": 16, "evals": 300, "history": 3}, "cpu")
+    assert losses(b)[-1] < 0.1 * losses(b)[0] and losses(b)[-1] < losses(m)[-1]
+    with pytest.raises(ValueError):
+        lbfgs.train(str(repo / "x"), {**SET, "method": "newton"}, "cpu")
+
+
 def test_scratch_and_polish(repo):  # noqa: F811
     s = str(repo / "scratch")
     score = lbfgs.train(s, {**SET, "hidden": 32}, "cpu")
