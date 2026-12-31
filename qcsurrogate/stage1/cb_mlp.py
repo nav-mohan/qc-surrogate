@@ -89,10 +89,8 @@ class CBLocalMLP(nn.Module):
         self.register_buffer("S0", torch.zeros(3, 3, dtype=torch.float64))
         self.register_buffer("C", torch.zeros(3, 3, 3, 3, dtype=torch.float64))
         self.strain_scale = strain_scale
-
-    @property
-    def form(self):
-        return FORMS[int(self.form_id)]
+        self.form = form                                                       # not read from form_id: Python would wait for the GPU
+        self.elastic_set = False                                               # energy() looks at C until it was found set once
 
     def _load_from_state_dict(self, sd, prefix, *args, **kwargs):
         k = prefix + "form_id"
@@ -130,8 +128,10 @@ class CBLocalMLP(nn.Module):
         e = E.double() / self.strain_scale
         if self.form == "mlp":
             return self.mu + self.scale * self.net(voigt(e).to(dtype))[:, 0]
-        if not bool(self.C.abs().sum() > 0):
-            raise RuntimeError(f"form {self.form!r}: elastic constants not set (set_elastic)")
+        if not self.elastic_set:
+            self.elastic_set = bool(self.C.abs().sum() > 0)
+            if not self.elastic_set:
+                raise RuntimeError(f"form {self.form!r}: elastic constants not set (set_elastic)")
         Ed = E.double()
         S0, C = self.S0.double(), self.C.double()                       # float64 even after .float()
         
@@ -182,5 +182,3 @@ class CBLocalMLP(nn.Module):
         node_idx = tets.reshape(-1).long()
         # index_add is a scatter-reduce operation. it accumulate all element contributions onto their respective nodes
         return E_node.index_add(0, node_idx, contrib)
-
-
