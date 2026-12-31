@@ -68,10 +68,10 @@ def train(out, given, device):
     bank = os.path.join(data, "strain_bank_train.npz") if cfg["gen_share"] < 1 else None
     sampler = Sampler(cbx, bank, cfg["gen_share"], cfg["n_strains"], cfg["emax"], seed=cfg["seed"])
     sampler.refresh()
-    E, W, S = sampler.E, sampler.W, sampler.S
-    n = len(E)
+    n = len(sampler.E)
 
-    cb_mlp = start_model(cfg, cbx, E, W, device)
+    cb_mlp = start_model(cfg, cbx, sampler.E, sampler.W, device)
+    strain_rows = ls.make_rows(cb_mlp, sampler.E, sampler.W, sampler.S, cfg["e0"])        # calculated once, used in every evaluation
     cfg.update(form=cb_mlp.form, hidden=cb_mlp.net.net[0].out_features)                   # what init really holds
     cfg.update(depth=sum(isinstance(layer, torch.nn.Linear) for layer in cb_mlp.net.net) - 1)
     os.makedirs(out, exist_ok=True)
@@ -92,8 +92,7 @@ def train(out, given, device):
         opt.zero_grad()
         total = torch.zeros((), dtype=torch.float64, device=device)
         for i in range(0, n, cfg["chunk"]):
-            part = slice(i, i + cfg["chunk"])
-            loss = ls.strain_loss(cb_mlp, E[part], W[part], S[part], 1.0, 1.0, cfg["e0"]).sum() / n
+            loss = ls.rows_loss(cb_mlp, strain_rows[i:i + cfg["chunk"]], 1.0, 1.0, cfg["e0"]).sum() / n
             loss.backward()
             total += loss.detach()
         return total
