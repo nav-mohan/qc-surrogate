@@ -225,10 +225,11 @@ def train(out, given, device, stop_at=None):
             # sampler_info = sampler.refresh((lambda E, W, S: ls.strain_errors(cb_mlp, E, W, S, *p, cfg["e0"])) if weighted else None)
             if step == 0:
                 cb_mlp.scale.fill_(output_scale(cb_mlp, sampler.E, sampler.W))
+            strain_rows = ls.make_rows(cb_mlp, sampler.E, sampler.W, sampler.S, cfg["e0"])       # all that does not change while training on this pool
                 
         opt.param_groups[0]["lr"] = cfg["lr"] * x
         opt.zero_grad(set_to_none=True)
-        loss = ls.strain_loss(cb_mlp, *sampler.batch(cfg["batch"]), *p, cfg["e0"]).mean()
+        loss = ls.rows_loss(cb_mlp, strain_rows[sampler.draw(cfg["batch"])], *p, cfg["e0"]).mean()
         loss.backward()
         opt.step()
         total += loss.detach()
